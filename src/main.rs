@@ -1,4 +1,5 @@
 use clap::Parser;
+use rayon::prelude::*;
 use std::fs::File;
 use std::io::BufReader;
 use std::io::prelude::*;
@@ -19,6 +20,10 @@ struct Args {
     /// Ignore case
     #[arg(short, long, default_value_t = false)]
     ignore_case: bool,
+
+    /// Verbose debug
+    #[arg(short, long, default_value_t = false)]
+    verbose: bool,
 }
 
 fn search_in_file(
@@ -37,25 +42,40 @@ fn search_in_file(
 
     let lines = reader.lines();
     for (i, line) in lines.into_iter().enumerate() {
-        let l = if ignore_case {
-            line?.to_lowercase()
+        let preserved_line = line?;
+        let matches = if ignore_case {
+            preserved_line.to_lowercase().find(&pattern)
         } else {
-            line?
+            preserved_line.find(&pattern)
         };
-        if l.contains(&pattern) {
-            println!("{file_name}:{}: {l}", i + 1);
+        if let Some(size) = matches {
+            let (before, rest) = preserved_line.split_at(size);
+            let (matched, after) = rest.split_at(pattern.len());
+
+            println!(
+                "\x1b[90m{file_name}:{}\x1b[0m: {before}\x1b[31m{matched}\x1b[0m{after}",
+                i + 1
+            );
         }
     }
     Ok(())
 }
 
 fn main() -> std::io::Result<()> {
+    let mut file_paths = Vec::new();
     let args = Args::parse();
     for f in WalkDir::new(&args.path) {
         let path = f?.into_path();
         if path.is_file() {
-            search_in_file(&path, &args.search_term, args.ignore_case)?;
+            file_paths.push(path);
         }
     }
+    file_paths.par_iter().for_each(|f| {
+        search_in_file(&f, &args.search_term, args.ignore_case).unwrap_or_else(|e| {
+            if args.verbose {
+                eprintln!("Error searching file {:?}: {e}", f)
+            }
+        })
+    });
     Ok(())
 }
